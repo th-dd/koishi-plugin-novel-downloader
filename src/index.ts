@@ -25,7 +25,7 @@ export const inject = { required: [], optional: ['puppeteer'] }
 export interface Config extends TndConfig {}
 
 export const Config: Schema<Config> = Schema.object({
-  apiBase: Schema.string().required().description('你自己部署的 TND 服务地址，如 http://127.0.0.1:18423（部署见 README「自建 TND 服务」）'),
+  apiBase: Schema.string().required().description('你自己部署的 TND 服务地址，如 http://127.0.0.1:18423；若服务端设了 TOMATO_WEB_BASE_PATH，把前缀一并写上（如 http://127.0.0.1:18423/tomato），漏写会自动探测 /tomato'),
   apiPassword: Schema.string().description('TND 服务密码锁密码（TOMATO_WEB_PASSWORD），服务未加锁时留空'),
   maxSearchResults: Schema.number().default(20).min(1).max(50).description('搜索结果最大显示数量'),
   initialWait: Schema.number().default(8000).description('创建任务后首次轮询前的等待时间 (毫秒)'),
@@ -65,6 +65,18 @@ export function apply(ctx: Context, config: Config) {
 
   // 便于在日志里确认插件只加载了一份、指向哪个服务
   ctx.logger.info('novel-downloader 已加载 → %s', api.base)
+
+  // 起服务后自检一次：把 base path 探测结果和版本写进日志，连不上时给出能照做的原因
+  setTimeout(() => {
+    void (async () => {
+      try {
+        const status = await api.status()
+        ctx.logger.info('TND 连接正常：v%s（%s）', status.version, await api.baseUrl())
+      } catch (e: any) {
+        ctx.logger.warn('TND 连接自检失败：%s', e.message)
+      }
+    })()
+  }, 0)
 
   // 容器默认只输出 INFO 及以上，调试开关必须走 info 才看得见
   const debug = (...args: any[]) => {

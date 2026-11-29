@@ -40,12 +40,25 @@ docker run -d --name tomato-novel-webui \
 - 设了 `TOMATO_WEB_PASSWORD`（或 `--password`）就把同一个密码填到 `apiPassword`；没设锁留空
 - 只有 Koishi 与 TND 同机/同网络才能用内网地址；跨机请放在 HTTPS 反代后面，**务必开启密码锁**——TND 的 Web UI 面向自建/局域网，不建议裸奔公网
 
+### v2.4.17+ 的 Web 加固（403 就查这里）
+
+上游从 v2.4.17 起给 Web UI 加了来源检查，请求不再“能连就行”：
+
+| 现象（日志/回复） | 原因 | 做法 |
+| --- | --- | --- |
+| `host is not allowed` | TND 只允许 `localhost` 和自身监听地址 | 用域名/反代访问时，在 TND 端设 `TOMATO_WEB_ALLOWED_HOSTS=你的域名`（不带端口） |
+| `request origin is not allowed` | 反代改写了 Host / `X-Forwarded-Proto`，Origin 与 Host 对不上 | 让反代透传原始 `Host` 与 `X-Forwarded-Proto` |
+| `client address is unavailable` | 反代后拿不到客户端 IP | 在 TND 端设 `TOMATO_WEB_TRUSTED_PROXIES=代理源 IP` |
+| 接口 404 | 服务端设了 `TOMATO_WEB_BASE_PATH` | `apiBase` 带上同一个前缀（如 `http://host:18423/tomato`）；只填到端口时插件会自动探测 `/tomato` |
+
+插件会把这些原因原样翻成中文提示，不会只说“返回 403”；启动时也会自检一次连通性并写日志。设了 `TOMATO_WEB_PASSWORD` 后，请求同时带会话 Cookie 和 `x-tomato-password` 头，Cookie 过期也不至于直接断掉。
+
 ## 配置
 
 ```yaml
 plugins:
   novel-downloader:
-    apiBase: http://127.0.0.1:18423   # 你自己部署的 TND 地址（必填）
+    apiBase: http://127.0.0.1:18423   # 你自己部署的 TND 地址（必填；有 base path 就写全，如 /tomato）
     apiPassword: ''                  # 服务密码锁密码，未加锁留空
     maxSearchResults: 20             # 搜索结果最大显示数量
     initialWait: 8000                # 建任务后首次轮询前等待 (毫秒)

@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2.0.6
+
+- 适配 TND v2.4.17+ 的 Web 加固：Host 白名单、Origin 校验与 `TOMATO_WEB_TRUSTED_PROXIES` 的 403 原因翻成可照做的提示，不再只说“返回 403”
+- 支持 `TOMATO_WEB_BASE_PATH`：`apiBase` 可带前缀，只填到端口时自动探测 `/tomato` 并写日志
+- 请求同时带 `x-tomato-password` 头，Cookie 失效时仍能通过鉴权；启动时自检一次连通性
+- 接口 404 / 401 / 429 都给出具体原因，替换原来的裸状态码
+
 ## 2.0.5
 
 - README 标注「AI 生成」并补上交流群

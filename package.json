@@ -1,6 +1,6 @@
 {
   "name": "koishi-plugin-novel-downloader",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "番茄小说下载器 Koishi 插件（只对接用户自建的 TND，与番茄/抖音无关）",
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",

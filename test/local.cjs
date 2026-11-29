@@ -13,6 +13,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const SAVE_DIR = mkdtempSync(join(tmpdir(), 'tnd-save-'))
 const LOCKED = { password: '' }
+// 模拟 v2.5 的 Host 白名单、base path 与请求头密码
+const NET = { basePath: '', allowHost: true, badCookie: false }
 const uploads = []
 const cancels = []
 
@@ -97,17 +99,32 @@ function send(res, status, body, headers = {}) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
-  const path = decodeURIComponent(url.pathname.replace(/\/+$/, '') || '/')
-  const authed = !LOCKED.password || (req.headers.cookie || '').includes('tnd=ok')
+  if (!NET.allowHost && (req.headers.host || '').replace(/:\d+$/, '') !== 'allowed.test') {
+    return send(res, 403, 'host is not allowed')
+  }
+  let rawPath = decodeURIComponent(url.pathname.replace(/\/+$/, '') || '/')
+  if (NET.basePath) {
+    if (rawPath === NET.basePath) {
+      res.writeHead(308, { location: NET.basePath + '/' })
+      return res.end()
+    }
+    if (!rawPath.startsWith(NET.basePath + '/')) return send(res, 404, 'not found')
+    rawPath = rawPath.slice(NET.basePath.length)
+  }
+  const path = rawPath
+  const cookieOk = (req.headers.cookie || '').includes('tomato_session=ok')
+  const headerOk = (req.headers['x-tomato-password'] || '') === LOCKED.password
+  const authed = !LOCKED.password || cookieOk || headerOk
 
   try {
     if (path === '/api/login' && req.method === 'POST') {
       let body = ''
       for await (const chunk of req) body += chunk
-      const password = JSON.parse(body || '{}').password
+      const password = (JSON.parse(body || '{}').password || '').trim()
       if (password !== LOCKED.password) { if (process.env.TRACE) console.log('  login fail', JSON.stringify(password)); return send(res, 401, { ok: false }) }
       if (process.env.TRACE) console.log('  login ok')
-      return send(res, 200, { ok: true, locked: true }, { 'set-cookie': 'tnd=ok; Path=/; HttpOnly' })
+      const value = NET.badCookie ? 'bad' : 'ok'
+      return send(res, 200, { ok: true, locked: true }, { 'set-cookie': 'tomato_session=' + value + '; Path=' + (NET.basePath || '') + '/; HttpOnly' })
     }
     if (path === '/api/status') return send(res, 200, { locked: !!LOCKED.password, save_dir: SAVE_DIR, version: 'test' })
     if (path === '/api/config/full') return send(res, 200, { save_path: '', novel_format: 'txt' })
@@ -222,7 +239,7 @@ async function boot(overrides = {}) {
   const second = app.mock.client('10001', '777')
   second.event.platform = 'onebot'
   const plain = app.mock.client('10001')
-  app.plugin(plugin, { ...config, apiBase: server.base })
+  app.plugin(plugin, { ...config, apiBase: overrides.apiBase || server.base })
   await app.start()
   return { app, client, second, plain }
 }
@@ -480,6 +497,38 @@ async function main() {
   assert.ok(failure.includes('发送失败'), '没有失败提示: ' + failure.slice(0, 200))
   assert.ok(failure.includes('允许群成员上传文件'), '缺少权限指引: ' + failure.slice(0, 300))
   assert.ok(failure.includes(server.base + '/download/'), '没有给下载链接: ' + failure.slice(0, 300))
+
+  console.log('23. base path（TOMATO_WEB_BASE_PATH）自动适配')
+  NET.basePath = '/tomato'
+  try {
+    const based = await boot({ apiBase: server.base })
+    const out = (await based.client.receive('tnd 搜索 测试')).join('\n')
+    assert.ok(out.includes('测试小说甲'), 'base path 下读不到数据: ' + out.slice(0, 200))
+  } finally { NET.basePath = '' }
+
+  console.log('24. 接口路径写错给 404 指引')
+  const wrongPath = await boot({ apiBase: server.base + '/nope' })
+  const wrongOut = (await wrongPath.client.receive('tnd 搜索 测试')).join('\n')
+  assert.ok(wrongOut.includes('TOMATO_WEB_BASE_PATH'), '404 没给 base path 指引: ' + wrongOut.slice(0, 300))
+
+  console.log('25. Host 白名单拒绝给指引')
+  NET.allowHost = false
+  try {
+    const denied2 = await boot()
+    const deniedOut = (await denied2.client.receive('tnd 搜索 测试')).join('\n')
+    assert.ok(deniedOut.includes('TOMATO_WEB_ALLOWED_HOSTS'), '403 没给 Host 指引: ' + deniedOut.slice(0, 300))
+  } finally { NET.allowHost = true }
+
+  console.log('26. 密码锁：Cookie 失效时用请求头兜底')
+  LOCKED.password = 'pw'
+  NET.badCookie = true
+  try {
+    const { TndApi } = require('../lib/api.js')
+    const quiet = { debug() {}, info() {}, warn() {}, error() {} }
+    const api = new TndApi({ logger: quiet }, { apiBase: server.base, apiPassword: 'pw', debug: false })
+    const st = await api.status()
+    assert.strictEqual(st.locked, true, '请求头密码没生效')
+  } finally { LOCKED.password = ''; NET.badCookie = false }
 
   console.log('\nALL LOCAL TESTS PASSED')
 }
